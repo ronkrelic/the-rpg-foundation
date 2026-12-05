@@ -5,7 +5,9 @@
  * Creator figures remain read-only. No creator, Night Grove or runtime files are edited.
  * @module admin/scene-editor
  */
-import { canon } from '../runtime/src/storage/default-canon.js';
+import { canonFromRows } from '../runtime/src/storage/canon.js';
+/** A fresh PUBLIC snapshot from the same configured API, never private storage. */
+export const sceneCanon=rows=>canonFromRows(rows);
 import { composeFigure } from '../play/figure.js';
 import { loadTravelers } from '../play/night-grove/logic.js';
 import { newScene,copy,validateScene,addEntity,placement,editorSnapshot } from './scene-model.js';
@@ -15,7 +17,7 @@ import { mountAppearanceEditor } from './appearance-editor.js';
 import { assignAppearance,validateRecipe } from './appearance-model.js';
 const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
 /** One mount per admin session; its returned disposer is called BEFORE logout. */
-export function mountSceneEditor(root,api){
+export function mountSceneEditor(root,api,canon){
  let data=newScene(),id=null,revision=0,selected=null,mode='select',dirty=false,world=null,view=null,dead=false,busy=false,elapsed=0,previous=null,frame=0;
  let dressing=null,dressingOpen=false,previewRecipe=null;const dressingRoot=el('div');
  const keys=new Set(),records=new Map();
