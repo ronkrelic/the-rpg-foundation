@@ -510,7 +510,7 @@ test('panel CORS: configuration rejects wildcard opaque and non-origin entries',
 /** Execute the actual inline UI script against a minimal DOM/transport double.
  * Loopback tests above prove the real API; these prove UI state and request wiring.
  */
-function panelUI(handler) {
+function panelUI(handler, workshop) {
   const html = readFileSync(new URL('../../docs/admin/index.html', import.meta.url), 'utf8');
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
   const nodes = {}, requests = [], timers = new Map(); let nextTimer=0;
@@ -524,14 +524,14 @@ function panelUI(handler) {
     nodes[id].elements = { username: element(), password: element() }; nodes[id].button = element();
   }
   nodes.panel.hidden = true; nodes['create-admin'].hidden = true; nodes['founder-note'].hidden = true;
-  runInNewContext(script, { URL, Date, AbortSignal,
+  runInNewContext(script, { URL, Date, AbortSignal, canonWorkshop: workshop,
     // Model browser timers deterministically: no real expired fixture timestamp fires.
     setTimeout(fn,delay){const id=++nextTimer;timers.set(id,{fn,delay});return id;},
     clearTimeout(id){timers.delete(id);}, document: { getElementById: id => nodes[id], createElement: element },
     async fetch(url, options) {
       requests.push({ url, options });
       const result = await handler(url, options);
-      return { status: result.status ?? 200, ok: (result.status ?? 200) < 400, async json() { return result.data; } };
+      return { status: result.status ?? 200, ok: (result.status ?? 200) < 400, async json() { if (result.jsonError) throw result.jsonError; return result.data; } };
     }
   });
   return { nodes, requests, timers,
@@ -584,17 +584,17 @@ test('panel UI: ordinary admin has no create-admin form but can create a player'
   assert.equal(ui.nodes['create-player'].elements.password.value, '');
   assert.equal(ui.requests.some(req => req.url.endsWith('/admin/accounts') && req.options.method === 'POST'), true);
 });
-test('panel UI: invalid destinations never receive credentials; failures stay generic', async () => {
+test('panel UI: invalid destinations never receive credentials; HTTP errors are explicit', async () => {
   for (const origin of ['https://example.test/path', 'https://user@example.test', 'ftp://example.test', 'https://example.test?query']) {
     const ui = panelUI(() => { throw Error('must not request'); });
     ui.nodes.origin.value = origin; ui.nodes.login.elements.password.value = secret();
     await ui.fire('login');
     assert.equal(ui.requests.length, 0); assert.equal(ui.nodes.panel.hidden, true);
-    assert.match(ui.nodes.notice.textContent, /^Request failed/);
+    assert.match(ui.nodes.notice.textContent, /^Invalid API origin/);
   }
   const ui = panelUI(async () => ({ status: 401, data: { error: 'private implementation detail' } }));
   await ui.login(); assert.equal(ui.nodes.panel.hidden, true);
-  assert.equal(ui.nodes.notice.textContent.includes('private implementation detail'), false);
+  assert.match(ui.nodes.notice.textContent, /Server returned status 401: private implementation detail/);
 });
 test('panel UI: successful creation is not misreported when account refresh fails', async () => {
   const replies = panelReplies(); let created = false;
@@ -641,4 +641,108 @@ test('admin configuration: mutation methods cannot alter live origins or session
  const {f,token}=await panelFixture(t);
  for(const method of ['POST','PUT','DELETE'])assert.equal((await f.api('/admin/configuration',method,{maxSessions:1,allowedOrigins:['*']},token)).status,405);
  const result=await f.api('/admin/configuration','GET',undefined,token);assert.equal(result.data.maxSessions,4096);assert.deepEqual(result.data.allowedOrigins,[]);
+});
+/** Compatibility preflight never substitutes for Chrome LNA user permission. */
+test('local sign-in PNA: allowed origin receives conditional true and cache variation', async t => {
+  const origin = 'https://thefoundationsofgaming.github.io';
+  const f = await fixture(t, { allowedOrigins: [origin] });
+  const url = 'http://127.0.0.1:' + f.wire.address.port + '/admin/login';
+  const headers = { Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type' };
+  const response = await fetch(url, { method: 'OPTIONS', headers: { ...headers, 'Access-Control-Request-Private-Network': 'true' } });
+  assert.equal(response.status, 204);
+  assert.equal(response.headers.get('access-control-allow-private-network'), 'true');
+  assert.equal(response.headers.get('access-control-allow-origin'), origin);
+  assert.equal(response.headers.get('access-control-allow-credentials'), null);
+  assert.match(response.headers.get('vary'), /Access-Control-Request-Private-Network/);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const ordinary = await fetch(url, { method: 'OPTIONS', headers });
+  assert.equal(ordinary.status, 204); assert.equal(ordinary.headers.get('access-control-allow-private-network'), null);
+});
+test('local sign-in PNA: forbidden and lookalike origins never receive private-network approval', async t => {
+  const origin = 'https://thefoundationsofgaming.github.io', f = await fixture(t, { allowedOrigins: [origin] });
+  for (const value of ['https://unlisted.example', origin + '.evil.example', 'null', origin + '/path']) {
+    const response = await fetch('http://127.0.0.1:' + f.wire.address.port + '/admin/login', { method: 'OPTIONS', headers: {
+      Origin: value, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Private-Network': 'true' } });
+    assert.equal(response.status, 403); assert.equal(response.headers.get('access-control-allow-origin'), null);
+    assert.equal(response.headers.get('access-control-allow-private-network'), null);
+  }
+});
+test('local sign-in PNA: invalid values methods headers and missing origin stay closed', async t => {
+  const origin = 'https://maker.example', f = await fixture(t, { allowedOrigins: [origin] });
+  const base = { Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Private-Network': 'true' };
+  for (const headers of [{ ...base, 'Access-Control-Request-Private-Network': 'false' }, { ...base, 'Access-Control-Request-Method': 'PUT' },
+    { ...base, 'Access-Control-Request-Headers': 'X-Unknown' }, { 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Private-Network': 'true' }]) {
+    const response = await fetch('http://127.0.0.1:' + f.wire.address.port + '/admin/login', { method: 'OPTIONS', headers });
+    assert.equal(response.status, 403); assert.equal(response.headers.get('access-control-allow-private-network'), null);
+  }
+});
+test('local sign-in logs: completion status origin and route only, never body bearer query or ids', async t => {
+  const lines = [], origin = 'https://maker.example', f = await fixture(t, { allowedOrigins: [origin], requestLog: line => lines.push(line) });
+  const p = await f.player(), initial = lines.length;
+  const response = await fetch('http://127.0.0.1:' + f.wire.address.port + '/session?token=' + p.token, { headers: { Origin: origin, Authorization: 'Bearer ' + p.token } });
+  assert.equal(response.status, 200); await response.text();
+  assert.equal(lines[initial], '[local-api] GET /session -> 200 origin=' + origin);
+  const bad = await fetch('http://127.0.0.1:' + f.wire.address.port + '/admin/login', { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ username: p.username, password: p.password }) });
+  assert.equal(bad.status, 503); await bad.text();
+  const denied = await fetch('http://127.0.0.1:' + f.wire.address.port + '/session', { headers: { Origin: 'https://unlisted.example' } });
+  assert.equal(denied.status, 403); await denied.text();
+  await f.api('/private-' + p.token);
+  assert.ok(lines.includes('[local-api] GET /[id] -> 404'));
+  assert.ok(lines.some(line => line.includes('POST /admin/login -> 503')));
+  assert.ok(lines.some(line => line.endsWith('403 origin=https://unlisted.example')));
+  assert.equal(lines.length, initial + 4);
+  for (const value of [p.token, p.password, '?token=', 'Bearer', 'password']) assert.equal(lines.join('\n').includes(value), false);
+});
+test('local sign-in logs: malformed origin is redacted and a broken sink cannot change replies', async t => {
+  const lines = [], f = await fixture(t, { requestLog: line => { lines.push(line); throw Error('sink unavailable'); } });
+  const response = await fetch('http://127.0.0.1:' + f.wire.address.port + '/session', { headers: { Origin: 'not-an-origin' } });
+  assert.equal(response.status, 403); await response.text();
+  assert.deepEqual(lines, ['[local-api] GET /session -> 403 origin=[invalid origin]']);
+  assert.equal((await f.api('/session')).status, 401);
+});
+test('local sign-in errors: network refusal explains server CORS and Chrome permission, never raw exception', async () => {
+  const ui = panelUI(() => { throw Error('raw-private-error'); }); await ui.login();
+  assert.match(ui.nodes.notice.textContent, /Could not reach the server/);
+  assert.match(ui.nodes.notice.textContent, /CORS or local-network access/);
+  assert.match(ui.nodes.notice.textContent, /site settings/);
+  assert.equal(ui.nodes.notice.textContent.includes('raw-private-error'), false); assert.equal(ui.nodes.panel.hidden, true);
+});
+test('local sign-in errors: header and body timeouts are distinct from network refusal', async () => {
+  for (const body of [false, true]) {
+    const error = Object.assign(Error('private timeout'), { name: 'TimeoutError' });
+    const ui = panelUI(() => { if (!body) throw error; return { jsonError: error }; }); await ui.login();
+    assert.match(ui.nodes.notice.textContent, /Request timed out after 10 seconds/);
+    assert.equal(ui.nodes.notice.textContent.includes('private timeout'), false);
+  }
+});
+test('local sign-in errors: login 401 includes server message but redacts echoed password', async () => {
+  let password;
+  const ui = panelUI((url, options) => { password = JSON.parse(options.body).password; return { status: 401, data: { error: 'Invalid credentials ' + password } }; });
+  await ui.login(); assert.match(ui.nodes.notice.textContent, /Server returned status 401: Invalid credentials \[redacted\]/);
+  assert.equal(ui.nodes.notice.textContent.includes(password), false); assert.equal(ui.nodes.login.elements.password.value, '');
+});
+test('local sign-in errors: non-JSON failure preserves status and invalid successful JSON is named', async () => {
+  for (const status of [502, 200]) {
+    const ui = panelUI(() => ({ status, jsonError: new SyntaxError('private parser detail') })); await ui.login();
+    assert.match(ui.nodes.notice.textContent, status === 502 ? /Server returned status 502/ : /invalid JSON for \/admin\/login/);
+    assert.equal(ui.nodes.notice.textContent.includes('private parser detail'), false);
+  }
+});
+test('local sign-in errors: session and account loading identify the failed later step', async () => {
+  const replies = panelReplies();
+  for (const [path, step] of [['/admin/session', 'session verification'], ['/admin/accounts', 'account list refresh']]) {
+    const ui = panelUI((url, options) => new URL(url).pathname === path ? { status: 503, data: { error: 'Service unavailable' } } : replies(url, options));
+    await ui.login(); assert.match(ui.nodes.notice.textContent, /Signed in, but the panel failed during/);
+    assert.ok(ui.nodes.notice.textContent.includes(step)); assert.match(ui.nodes.notice.textContent, /status 503: Service unavailable/);
+    assert.equal(ui.nodes.panel.hidden, true); assert.equal(ui.timers.size, 0);
+  }
+});
+test('local sign-in errors: rendering and maker desk exceptions are named without leaking token', async () => {
+  const replies = panelReplies();
+  const rendering = panelUI((url, options) => new URL(url).pathname === '/admin/session' ? { data: { kind: 'admin', expiresAt: 43200000 } } : replies(url, options));
+  await rendering.login(); assert.match(rendering.nodes.notice.textContent, /panel identity rendering/);
+  const desk = panelUI(replies, { clear() {}, open() { throw Error('test-only-ephemeral-token'); } });
+  await desk.login(); assert.match(desk.nodes.notice.textContent, /maker desk loading/);
+  assert.equal(desk.nodes.notice.textContent.includes('test-only-ephemeral-token'), false);
+  assert.equal(desk.nodes.panel.hidden, true); assert.equal(desk.timers.size, 0);
 });
