@@ -1,11 +1,11 @@
 /**
  * Thin DOM lesson for the local maker's desk. Reuses the existing login/API
  * closure through a narrow hook; no second credentials or session mechanism.
- * All canon text enters through textContent. Input edits remain memory-only; explicit approval uses the connected trusted
- * local server. The panel never commits or pushes.
+ * All canon text enters through textContent. Legacy rehearsals remain memory-only; living editors use revision-safe
+ * writes on the connected trusted API. The panel never commits or pushes.
  * @module admin-ui/ui
  */
-import {TABS as CORE_TABS, PREVIEW_KINDS, leaves, createDraftBook, nextTab, createTheme, createApproval} from './model.js';
+import {TABS as CORE_TABS, PREVIEW_KINDS, leaves, createDraftBook, nextTab, createTheme} from './model.js';
 import {mountCanonEditor} from './canon-editor.js';
 // Keep all 26 existing menu definitions intact; append one independent maker tab.
 const TABS=[...CORE_TABS,{id:'scenes',title:'Scene editor',group:'World maker',description:'Place, wire and playtest public canon scenes.'},{id:'canon',title:'Canon',group:'World maker',description:'Edit generic living definitions without changing genesis SQL.'}];
@@ -17,9 +17,9 @@ function connectionHelp(screen){screen.append(el('p',API_HELP,'boundary'));const
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const button=(text,run,cls)=>{const b=el('button',text,cls);b.type='button';b.addEventListener('click',run);return b;};
-globalThis.addEventListener('offline',()=>approval?.disconnect());
+globalThis.addEventListener('offline',()=>{if(api)say('Connection lost. Unsaved edits remain local; reconnect before saving.');});
 const panel=$('panel'), original=[...panel.children], book=createDraftBook();
-let snapshot=null, api=null, approval=null, heartbeat=null, epoch=0, active='desk';
+let snapshot=null, api=null, epoch=0, active='desk';
 const themeButton=button('Switch to light theme',()=>toggleTheme(),'theme-toggle');
 let storage;try{storage=globalThis.localStorage;}catch{}
 const toggleTheme=createTheme(document.documentElement,storage,themeButton);
@@ -106,15 +106,9 @@ function renderReview() {
   const before=leaves(row.data),after=leaves(row.proposed);
   before.forEach((leaf,i)=>{if(JSON.stringify(leaf.value)===JSON.stringify(after[i].value))return;const line=el('tr');for(const text of [label(leaf.path,row.kind),JSON.stringify(leaf.value),JSON.stringify(after[i].value)])line.append(el('td',text));body.append(line);});table.append(body);const scroll=el('div',undefined,'table-scroll');scroll.append(table);card.append(scroll);screen.append(card);
  }
- const actions=el('div',undefined,'review-actions');const approve=button('Genesis writer retired — use Canon',async()=>{
-  const current=epoch,connection=approval;try{
-   const result=await connection.submit(book.list());if(current!==epoch)return;
-   book.clear();await load();if(current+1===epoch)say(result.message+' Files: '+result.files.join(', '));
-  }catch(error){if(current===epoch){say(error.message+' If the connection was interrupted during approval, inspect the working-tree diff before retrying.');renderReview();}}
- });
- const gate=approval?.status(drafts)??{enabled:false,reason:'Approval requires a connected trusted server (local development).'};
- approve.disabled=true;approve.title=gate.reason;screen.append(el('p',gate.reason,'boundary'));
- actions.append(button('Discard all draft previews',()=>{book.clear();renderAll();say('Draft previews discarded. Canon was not changed.');}),approve);screen.append(actions);
+ // Review is a rehearsal viewer, not an unavailable approval button.
+ const actions=el('div',undefined,'review-actions');
+ actions.append(button('Discard all draft previews',()=>{book.clear();renderAll();say('Draft previews discarded. Canon was not changed.');}),button('Open Canon editor',()=>select('canon',true)));screen.append(actions);
  screen.append(el('p','GENESIS IS IMMUTABLE. Living changes are saved only in the Canon tab. Restart the server to adopt them; clients adopt on their next load.','subtle'));
 }
 /** Startup policy is inspectable, never changed behind an active listener. */
@@ -189,6 +183,5 @@ function renderAll() {
 }
 /** Reload replaces the entire snapshot; late responses after logout are ignored. */
 async function load(){if(!api)return;const current=++epoch;reloadButton.disabled=true;state.textContent='Reading living canon…';book.clear();snapshot=null;renderAll();try{const data=await api('/admin/canon');if(current!==epoch)return;snapshot=data;state.textContent=data.rows.length+' living rows · immutable genesis';renderAll();say('Living canon loaded. The Canon tab saves revision-pinned JSON. Legacy drafts are previews only; the genesis writer is retired.');}catch{if(current===epoch){state.textContent='Canon unavailable';say('Canon read failed. No defaults were invented and no files were changed.');}}finally{if(current===epoch)reloadButton.disabled=false;}}
-globalThis.canonWorkshop={open(client){api=client;approval=createApproval(client,()=>renderReview());clearInterval(heartbeat);heartbeat=null; // The genesis writer is retired; never poll it as a capability.
-document.body.classList.add('logged-in');select('desk');load();tabs.get('desk').focus();},clear(){for(const editor of areaEditors.values())editor.dispose();areaEditors.clear();sceneEditor?.dispose();sceneEditor=null;canonEditor?.dispose();canonEditor=null;epoch++;clearInterval(heartbeat);heartbeat=null;approval=null;api=null;snapshot=null;book.clear();document.body.classList.remove('logged-in');reloadButton.disabled=false;renderAll();}};
+globalThis.canonWorkshop={open(client){api=client;document.body.classList.add('logged-in');select('desk');load();tabs.get('desk').focus();},clear(){for(const editor of areaEditors.values())editor.dispose();areaEditors.clear();sceneEditor?.dispose();sceneEditor=null;canonEditor?.dispose();canonEditor=null;epoch++;api=null;snapshot=null;book.clear();document.body.classList.remove('logged-in');reloadButton.disabled=false;renderAll();}};
 renderAll();
