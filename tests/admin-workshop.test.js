@@ -34,7 +34,7 @@ test('workshop accessibility: visible focus, small screens and reduced motion in
  for(const part of ['focus-visible','outline:3px solid var(--focus)','prefers-reduced-motion:reduce','@media(max-width:560px)'])has(css,part);has(ui,'event.preventDefault()');has(html,'aria-live="polite"');
 });
 test('workshop honest doors: guarded approval uses the existing transport without client SQL writes',()=>{
- for(const part of ['Genesis writer retired — use Canon','approve.disabled=true','Approval requires a connected trusted server (local development).','LIVE ACCOUNT OPERATIONS','Not wired yet',"api('/admin/canon')"])has(ui,part);
+ for(const part of ['LEGACY PREVIEW ONLY','Open Canon editor','LIVE ACCOUNT OPERATIONS','Not wired yet',"api('/admin/canon')"])has(ui,part);
  for(const part of ['writeFile','innerHTML','fetch('])assert.equal(ui.includes(part),false,part);
  assert.equal(ui.includes('Approval writing is not wired yet'),false);
 });
@@ -111,7 +111,7 @@ test('wiring client: lost connection disables approval and never auto-retries an
 });
 test('wiring client: slot ceiling rejects unsafe rehearsal and all seven areas retain the writer bridge',()=>{
  const row=rows.find(r=>r.kind==='character-slots');assert.throws(()=>createDraftBook().stage(row,{default:4}),/between 1 and 3/);
- assert.equal(PREVIEW_KINDS.length,7);for(const kind of PREVIEW_KINDS)assert.ok(TABS.some(t=>t.kind===kind));has(ui,'connection.submit(book.list())');has(ui,'result.files.join');has(ui,'never commits or pushes');
+ assert.equal(PREVIEW_KINDS.length,7);for(const kind of PREVIEW_KINDS)assert.ok(TABS.some(t=>t.kind===kind));assert.equal(ui.includes('connection.submit(book.list())'),false);assert.equal(ui.includes('approve.disabled'),false);has(ui,'never commits or pushes');
 });
 
 test('wiring client: capability expires after ten seconds and offline events disable a changed draft',async()=>{
