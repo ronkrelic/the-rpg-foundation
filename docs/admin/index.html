@@ -108,7 +108,7 @@
       });
     });
   }
-  $('refresh').addEventListener('click', async () => { try { await refresh(); notice('Account lists refreshed.'); } catch { notice('Refresh failed. Sign in again if the session expired.'); } });
+  $('refresh').addEventListener('click', async () => { try { await refresh(); notice('Account lists refreshed.'); } catch (error) { notice(error.message === EXPIRED ? EXPIRED : 'Refresh failed. Sign in again if the session expired.'); } });
   $('logout').addEventListener('click', async () => {
     $('logout').disabled = true;
     try { await api('/admin/logout', 'POST'); notice('Logged out.'); }
