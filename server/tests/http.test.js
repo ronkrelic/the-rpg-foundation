@@ -686,8 +686,8 @@ test('local sign-in logs: completion status origin and route only, never body be
   assert.equal(bad.status, 503); await bad.text();
   const denied = await fetch('http://127.0.0.1:' + f.wire.address.port + '/session', { headers: { Origin: 'https://unlisted.example' } });
   assert.equal(denied.status, 403); await denied.text();
-  await f.api('/private-' + p.token);
-  assert.ok(lines.includes('[local-api] GET /[id] -> 404'));
+  assert.equal((await f.api('/private-' + p.token)).status, 401);
+  assert.ok(lines.includes('[local-api] GET /[id] -> 401'));
   assert.ok(lines.some(line => line.includes('POST /admin/login -> 503')));
   assert.ok(lines.some(line => line.endsWith('403 origin=https://unlisted.example')));
   assert.equal(lines.length, initial + 4);
