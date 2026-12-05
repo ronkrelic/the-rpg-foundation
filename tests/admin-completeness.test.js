@@ -84,3 +84,19 @@ test('admin completeness: session expiry, bounded API requests and isolated scen
  assert.ok(ui.includes("import('./scene-editor.js')"));assert.ok(ui.includes("client('/canon/definitions')"));assert.ok(ui.includes('current!==epoch||client!==api'));
  assert.ok(scene.includes('mountSceneEditor(root,api,canon)'));assert.equal(scene.includes("import { canon } from '../runtime/src/storage/default-canon.js'"),false);
 });
+
+test('admin completeness: startup-policy tabs really read refresh and dispose their API views',async()=>{
+ const doc=nativeDocument(),create=doc.createElement;doc.createElement=tag=>{const node=create(tag);node.tagName=tag.toUpperCase();return node;};
+ const ids=new Map(['panel','notice'].map(id=>[id,doc.createElement('div')]));ids.get('panel').append(doc.createElement('section'),doc.createElement('section'));
+ doc.getElementById=id=>ids.get(id);doc.querySelector=()=>doc.createElement('div');doc.documentElement=doc.createElement('html');
+ const context={document:doc,addEventListener(){},...model,CORE_TABS:model.TABS,mountCanonEditor};
+ runInNewContext(read('docs/admin/ui.js').replace(/^import .*;$/gm,''),context);
+ let reads=0;context.canonWorkshop.open(async path=>{
+  if(path==='/admin/configuration'){reads++;return {editable:false,maxSessions:17};}
+  return {rows:[],systems:[],files:[],kinds:[]};
+ });await tick();
+ const panel=id=>descendants(ids.get('panel')).find(n=>n.id==='screen-'+id);
+ for(const id of ['sessions','server'])assert.ok(descendants(panel(id)).some(n=>n.tag==='pre'&&n.textContent.includes('17')),id);
+ assert.equal(reads,2);descendants(panel('sessions')).find(n=>n.textContent==='Refresh startup configuration').click();await tick();assert.equal(reads,3);
+ context.canonWorkshop.clear();assert.ok(descendants(panel('server')).some(n=>n.textContent.includes('No API connected.')));
+});
