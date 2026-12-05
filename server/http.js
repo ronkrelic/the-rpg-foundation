@@ -44,7 +44,7 @@ async function body(req) {
  */
 export async function openHttpServer(server, { world, host = '127.0.0.1', port = 0,
   terminal = operatorTerminal, now = Date.now, sessionLifetimeMs = 12 * 60 * 60 * 1000,
-  maxSessions = 4096, allowedOrigins = [], workshopRoot = new URL('../', import.meta.url), scenePath, canonPath } = {}) {
+  maxSessions = 4096, allowedOrigins = [], requestLog = null, workshopRoot = new URL('../', import.meta.url), scenePath, canonPath } = {}) {
   if (!world || typeof world.fresh !== 'function' || typeof world.entityForCharacter !== 'function') throw new TypeError('World composition required');
   if (!Number.isSafeInteger(sessionLifetimeMs) || sessionLifetimeMs < 1 || !Number.isSafeInteger(maxSessions) || maxSessions < 1) throw new TypeError('Invalid session bounds');
   // Exact serialized origins only: no wildcards, paths, opaque null or reflection.
@@ -117,6 +117,24 @@ export async function openHttpServer(server, { world, host = '127.0.0.1', port =
   /** Explicit unbind waits for the old socket to close before permitting rejoin. */
   async function unbind(entry) { await release(entry); }
   const listener = createServer(async (req, res) => {
+    // Completion, not arrival, supplies the real status. Never inspect bodies,
+    // authorization, query strings or arbitrary path segments in diagnostics.
+    if (typeof requestLog === 'function') res.once('finish', () => {
+      let path = '/[invalid path]';
+      try {
+        const pathname = new URL(req.url, 'http://loopback').pathname;
+        path = pathname.split('/').map(part => /^(admin|login|logout|session|accounts|admins|configuration|register|characters|play|bind|canon|scenes|appearances|draft|approve)?$/.test(part) ? part : '[id]').join('/');
+      } catch {}
+      const origin = req.headers.origin;
+      // Only serialized origins are printable; malformed input cannot forge logs.
+      let label = '';
+      if (origin !== undefined) {
+        let safe = '[invalid origin]';
+        try { const url = new URL(origin); if (['http:', 'https:'].includes(url.protocol) && url.origin === origin) safe = url.origin; } catch {}
+        label = ' origin=' + safe;
+      }
+      try { requestLog('[local-api] ' + req.method + ' ' + path + ' -> ' + res.statusCode + label); } catch { /* Logging must never alter authorization or replies. */ }
+    });
     const cors = req.headers.origin && permittedOrigin(req) ? { 'Access-Control-Allow-Origin': req.headers.origin } : {};
     const reply = (status, value) => {
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin', ...cors });
@@ -130,9 +148,12 @@ export async function openHttpServer(server, { world, host = '127.0.0.1', port =
       if (req.method === 'OPTIONS') {
         const method = req.headers['access-control-request-method'];
         const headers = (req.headers['access-control-request-headers'] || '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean);
-        if (!req.headers.origin || !['GET', 'POST', 'DELETE'].includes(method) || headers.some(h => !['authorization', 'content-type'].includes(h))) throw fail(403, 'Origin refused');
+        if ((req.headers['access-control-request-private-network'] !== undefined && req.headers['access-control-request-private-network'] !== 'true') || !req.headers.origin || !['GET', 'POST', 'DELETE'].includes(method) || headers.some(h => !['authorization', 'content-type'].includes(h))) throw fail(403, 'Origin refused');
         // Bearer headers use credentials:omit; never enable cookie credentials.
-        res.writeHead(204, { Vary: 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers', ...cors,
+        res.writeHead(204, { Vary: 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network', ...cors,
+          // Legacy PNA compatibility only. Current Chrome LNA still needs user
+          // permission; no response header can grant it. CORS remains exact-match.
+          ...(req.headers['access-control-request-private-network'] === 'true' ? { 'Access-Control-Allow-Private-Network': 'true' } : {}),
           'Access-Control-Allow-Methods': 'GET, POST, DELETE', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Cache-Control': 'no-store' });
         return res.end();
       }
