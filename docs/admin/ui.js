@@ -6,7 +6,6 @@
  * @module admin-ui/ui
  */
 import {TABS as CORE_TABS, PREVIEW_KINDS, leaves, createDraftBook, nextTab, createTheme, createApproval} from './model.js';
-import {mountSceneEditor} from './scene-editor.js';
 import {mountCanonEditor} from './canon-editor.js';
 // Keep all 26 existing menu definitions intact; append one independent maker tab.
 const TABS=[...CORE_TABS,{id:'scenes',title:'Scene editor',group:'World maker',description:'Place, wire and playtest public canon scenes.'},{id:'canon',title:'Canon',group:'World maker',description:'Edit generic living definitions without changing genesis SQL.'}];
@@ -118,8 +117,27 @@ function renderReview() {
  actions.append(button('Discard all draft previews',()=>{book.clear();renderAll();say('Draft previews discarded. Canon was not changed.');}),approve);screen.append(actions);
  screen.append(el('p','GENESIS IS IMMUTABLE. Living changes are saved only in the Canon tab. Restart the server to adopt them; clients adopt on their next load.','subtle'));
 }
+/** Defer renderer/runtime loading so a failed canonOrigin cannot break sign-in.
+ * Each scene session pulls public canon from the signed-in API, not Pages genesis.
+ */
+async function openScene(screen){
+ const current=epoch,client=api;
+ sceneEditor={dispose(){}};
+ screen.replaceChildren(el('h2','Scene editor'),el('p','Loading public canon from the configured API…'));
+ try{
+  const [module,result]=await Promise.all([import('./scene-editor.js'),client('/canon/definitions')]);
+  if(current!==epoch||client!==api)return;
+  const canon=module.sceneCanon(result.rows);
+  screen.replaceChildren();
+  const mounted=module.mountSceneEditor(screen,client,canon);
+  sceneEditor={dispose(){mounted.dispose();canon.close();}};
+ }catch(error){
+  if(current!==epoch||client!==api)return;
+  screen.replaceChildren(el('h2','Scene editor'),el('p','Scene editor unavailable: '+error.message+'. Check the API and canonOrigin configuration; no defaults were substituted.','boundary'),button('Retry scene editor',()=>openScene(screen)));
+ }
+}
 function renderAll() {
- for(const tab of TABS){if(tab.id==='review')continue;const screen=screens.get(tab.id);if(!api&&tab.id!=='settings'){screen.replaceChildren(el('h2',tab.title));connectionHelp(screen);continue;}if(areaEditors.has(tab.id))continue;if(tab.id==='canon'){if(api&&!canonEditor){screen.replaceChildren();canonEditor=mountCanonEditor(screen,api);}continue;}if(tab.id==='scenes'){if(api&&!sceneEditor){screen.replaceChildren();sceneEditor=mountSceneEditor(screen,api);}continue;}screen.replaceChildren(el('div',tab.group.toUpperCase(),'eyebrow'),el('h2',tab.title),el('p',tab.kind?'Edit living definitions with explicit revision-safe saves. Optional legacy rehearsals below never save.':tab.description,'lede'));
+ for(const tab of TABS){if(tab.id==='review')continue;const screen=screens.get(tab.id);if(!api&&tab.id!=='settings'){screen.replaceChildren(el('h2',tab.title));connectionHelp(screen);continue;}if(areaEditors.has(tab.id))continue;if(tab.id==='canon'){if(api&&!canonEditor){screen.replaceChildren();canonEditor=mountCanonEditor(screen,api);}continue;}if(tab.id==='scenes'){if(api&&!sceneEditor)openScene(screen);continue;}screen.replaceChildren(el('div',tab.group.toUpperCase(),'eyebrow'),el('h2',tab.title),el('p',tab.kind?'Edit living definitions with explicit revision-safe saves. Optional legacy rehearsals below never save.':tab.description,'lede'));
   if(tab.id==='accounts'){screen.append(badge('LIVE ACCOUNT OPERATIONS'),accountContents);continue;}
   if(tab.id==='desk'){
    screen.append(el('p','Use the Canon tab to edit generic living definitions. Older per-area forms remain preview-only. Genesis SQL and mirrors never change.','boundary'));
