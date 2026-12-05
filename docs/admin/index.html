@@ -7,7 +7,7 @@
 <!-- A quiet local-development door; full security/connection notes stay in README. -->
 <section id="sign-in-frame" aria-label="Admin sign in">
 <p id="notice" role="status" aria-live="polite">Sign in to a trusted server to continue.</p>
-<form id="login" aria-labelledby="sign-in-title"><h1 id="sign-in-title">Admin sign in</h1><label>Server API origin<input id="origin" type="url" placeholder="http://127.0.0.1:8787" required autocomplete="url"></label><label>Admin username<input name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_]{3,32}" autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><button>Sign in</button><p class="sign-in-note">Local development access only.</p><details><summary>No API configured? Local-run instructions</summary><p>Pages is an admin shell, not a server. No API requests or saves happen until sign-in.</p><code>NODE_ENV=development RPG_DEV_ADMIN=1 node server/local-admin.js</code><p>Use API origin http://127.0.0.1:8787 and the development account tAdmin. Keep the password private. Running worlds keep their startup canon; restart the server after living-definition edits.</p><a href="https://github.com/thefoundationsofgaming/the-rpg-foundation/blob/main/README.md">Local setup reference</a></details></form>
+<form id="login" aria-labelledby="sign-in-title"><h1 id="sign-in-title">Admin sign in</h1><label>Server API origin<input id="origin" type="url" placeholder="http://127.0.0.1:8787" required autocomplete="url"></label><label>Admin username<input name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_]{3,32}" autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><button>Sign in</button><p class="sign-in-note">Local development access only.</p><details><summary>No API configured? Local-run instructions</summary><p>Pages is an admin shell, not a server. No API requests or saves happen until sign-in.</p><code>NODE_ENV=development RPG_DEV_ADMIN=1 node server/local-admin.js</code><p>In Chrome, allow Local network access for this Pages site when prompted. If previously denied, change it in site settings and retry. CORS and browser permission are separate checks.</p><p>Use API origin http://127.0.0.1:8787 and the development account tAdmin. Keep the password private. Running worlds keep their startup canon; restart the server after living-definition edits.</p><a href="https://github.com/thefoundationsofgaming/the-rpg-foundation/blob/main/README.md">Local setup reference</a></details></form>
 </section>
 <div id="panel" hidden><section class="card"><h2>Session</h2><p id="identity"></p><button id="refresh" type="button">Refresh accounts</button><button id="logout" type="button">Log out</button><small>Logout forgets the local token even if offline; a failed server logout leaves that session valid until expiry.</small></section>
 <section class="card"><h2>Player accounts</h2><div class="table-scroll"><table><thead><tr><th scope="col">Username</th><th scope="col">Created (UTC)</th><th scope="col">Characters</th></tr></thead><tbody id="players"></tbody></table></div></section>
@@ -34,26 +34,44 @@
     $('identity').textContent = '';
     for (const id of ['login', 'create-player', 'create-admin']) $(id).elements.password.value = '';
   }
-  /** Bearer is not a cookie: omit browser credentials and forbid redirects. */
+  /** Only deliberate public diagnostics reach the notice; never raw exceptions. */
+  function diagnostic(message) { const error = Error(message); error.public = true; return error; }
+  /** Bearer is not a cookie. Timeout covers both headers and JSON consumption. */
   async function api(path, method = 'GET', data) {
-    if (!base) throw Error('No API configured. See the local-run instructions below.');
-    const current = generation;
-    const response = await fetch(base + path, { method, credentials: 'omit', redirect: 'error', cache: 'no-store',
-      signal: AbortSignal.timeout(10000),
-      headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(data ? { 'Content-Type': 'application/json' } : {}) },
-      body: data ? JSON.stringify(data) : undefined });
-    if (current !== generation) throw Error('Stale request');
-    if (response.status === 401) { forget(); notice(EXPIRED); throw Error(EXPIRED); }
-    if (!response.ok) {
-      if (['/admin/canon','/admin/scenes','/admin/appearances'].some(prefix => path === prefix || path.startsWith(prefix + '/'))) { const failure = await response.json(); throw Error(failure.error || 'Trusted development server refused the request.'); }
-      throw Error('Request failed');
+    if (!base) throw diagnostic('No API configured. See the local-run instructions below.');
+    const current = generation, sentToken = token;
+    let response, value;
+    try {
+      response = await fetch(base + path, { method, credentials: 'omit', redirect: 'error', cache: 'no-store',
+        signal: AbortSignal.timeout(10000),
+        headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(data ? { 'Content-Type': 'application/json' } : {}) },
+        body: data ? JSON.stringify(data) : undefined });
+      try { value = await response.json(); }
+      catch (error) {
+        if (['TimeoutError', 'AbortError'].includes(error.name)) throw error;
+        if (response.ok) throw diagnostic('Server returned invalid JSON for ' + path + '.');
+        // A non-JSON error page must not hide its HTTP status.
+      }
+    } catch (error) {
+      if (error.public) throw error;
+      if (['TimeoutError', 'AbortError'].includes(error.name)) throw diagnostic('Request timed out after 10 seconds. Check the local server and retry.');
+      throw diagnostic('Could not reach the server. Check that the local server is running and the API origin is correct. Network, CORS or local-network access may be blocking it. In Chrome, allow Local network access for this Pages site in site settings, then retry.');
     }
-    return response.json();
+    if (current !== generation) throw diagnostic('This request belongs to an earlier session. Sign in again.');
+    if (response.status === 401 && path !== '/admin/login') { forget(); notice(EXPIRED); throw diagnostic(EXPIRED); }
+    if (!response.ok) {
+      let detail = typeof value?.error === 'string' ? value.error : '';
+      // Trusted servers may return useful errors, but even an echoed secret is redacted.
+      for (const secret of [data?.password, sentToken]) if (secret) detail = detail.split(secret).join('[redacted]');
+      detail = detail.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300);
+      throw diagnostic('Server returned status ' + response.status + (detail ? ': ' + detail : '.') );
+    }
+    return value;
   }
   /** Restrict the entered destination to a serialized HTTP(S) origin. */
   function serverOrigin(value) {
-    const url = new URL(value);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== '/') throw Error('Invalid origin');
+    let url; try { url = new URL(value); } catch { throw diagnostic('Invalid API origin. Use http://127.0.0.1:8787 for the usual local server.'); }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== '/') throw diagnostic('Invalid API origin. Use only an http:// or https:// origin, without a path, credentials, query or fragment.');
     return url.origin;
   }
   function rows(id, accounts, fields) {
@@ -68,10 +86,10 @@
     rows('players', list.players, ['username', 'createdAt', 'characterCount']);
     rows('admins', list.admins, ['username', 'createdAt']);
   }
-  /** Lock a form during a request; generic failures never echo server details. */
+  /** Lock a form; only curated diagnostics may be displayed as plain text. */
   async function busy(form, work) {
     const button = form.querySelector('button'); button.disabled = true;
-    try { await work(); } catch (error) { notice(error.message === EXPIRED ? EXPIRED : 'Request failed. Check credentials, server availability and origin configuration; refresh before retrying a creation.'); }
+    try { await work(); } catch (error) { notice(error.public ? error.message : 'The panel could not complete this action. Refresh before retrying a creation.'); }
     finally { button.disabled = false; }
   }
   $('login').addEventListener('submit', event => {
@@ -82,10 +100,16 @@
       const form = $('login');
       // Password is read before clearing, and is never copied to storage or logs.
       const data = { username: form.elements.username.value, password: savedPassword };
-      const login = await api('/admin/login', 'POST', data); token = login.token;
+      const login = await api('/admin/login', 'POST', data);
+      if (typeof login?.token !== 'string' || !login.token) throw diagnostic('Server returned an invalid sign-in response.');
+      token = login.token;
+      let step = 'session verification';
+      try {
       const session = await api('/admin/session');
-      if (session.kind !== 'admin') { forget(); throw Error('Wrong population'); }
+      if (session.kind !== 'admin') { forget(); throw diagnostic('The server did not return an admin session.'); }
+      step = 'account list refresh';
       await refresh();
+      step = 'panel identity rendering';
       // Local expiry is fail-closed; the server still rechecks every request.
       expiryTimer = setTimeout(() => { forget(); notice(EXPIRED); }, Math.max(0, Math.min(2147483647, session.expiresAt - Date.now())));
       $('identity').textContent = session.account.username + (session.account.isFounder ? ' — founder' : ' — admin') + ' | ' + base + ' | Expires: ' + new Date(session.expiresAt).toISOString();
@@ -93,7 +117,13 @@
       $('founder-note').hidden = !!session.account.isFounder;
       $('login').hidden = true; $('panel').hidden = false; notice('Signed in.');
       // Reuse the authenticated transport; no second login or stored token.
-      globalThis.canonWorkshop?.open(api);
+      step = 'maker desk loading';
+      await globalThis.canonWorkshop?.open(api);
+      } catch (error) {
+        const reason = error.public ? error.message : 'The panel could not render this step.';
+        forget();
+        throw diagnostic('Signed in, but the panel failed during ' + step + '. ' + reason);
+      }
     });
   });
   for (const [id, path] of [['create-player', '/admin/accounts'], ['create-admin', '/admin/admins']]) {
