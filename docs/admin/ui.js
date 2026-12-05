@@ -97,7 +97,7 @@ function rowCard(row,preview) {
 }
 /** Explicit old/new table, including row identity, never a generic success toast. */
 function renderReview() {
- const screen=screens.get('review');screen.replaceChildren(el('div','DRAFT & APPROVAL','eyebrow'),el('h2','Review before the world changes.'));
+ const screen=screens.get('review');screen.replaceChildren(el('div','DRAFT & APPROVAL','eyebrow'),el('h2','Review before the world changes.'));if(!api){connectionHelp(screen);return;}
  screen.append(el('p','LEGACY PREVIEW ONLY — writing SQL has been retired. Use the Canon tab to edit living definitions. Draft previews are held in this tab only. Reloading, logging out or reloading canon discards them. The retired approval path cannot write SQL or mirrors.','boundary'));
  const drafts=book.list();reviewButton.textContent='Review drafts ('+drafts.length+')';
  if(!drafts.length)screen.append(el('p','No draft previews yet. Change a field, then choose “Draft this change”.','empty-state'));
