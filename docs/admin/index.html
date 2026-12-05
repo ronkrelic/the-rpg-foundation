@@ -19,7 +19,11 @@
 <script>
 /** Admin UI only: all truth and authorization live on the configured server. */
 (() => {
-  const $ = id => document.getElementById(id);
+  // The maker desk moves account controls out of the document while signed out.
+  // Retain the original nodes before that module runs; cleanup and account reads
+  // must not depend on which control area currently owns their DOM attachment.
+  const owned = Object.fromEntries(['notice', 'panel', 'login', 'origin', 'identity', 'create-player', 'create-admin', 'players', 'admins', 'founder-note', 'refresh', 'logout'].map(id => [id, document.getElementById(id)]));
+  const $ = id => owned[id] ?? document.getElementById(id);
   let token = '', base = '', generation = 0, expiryTimer;
   const EXPIRED = 'Session expired or revoked. Sign in again; unsaved edits were discarded.';
   const notice = message => { $('notice').textContent = message; };
