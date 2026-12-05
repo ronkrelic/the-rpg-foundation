@@ -190,6 +190,14 @@ export async function openHttpServer(server, { world, host = '127.0.0.1', port =
         sessions.delete(entry.key);
         await unbind(entry); return reply(200, { ok: true });
       }
+      // An allowlisted startup-policy projection, never an environment or DB dump.
+      // Listener/origin changes require a restart, avoiding self-lockout mid-session.
+      if (path === '/admin/configuration') {
+        if (method !== 'GET') throw fail(405, 'Configuration is read-only; restart with explicit options');
+        return reply(200, { sessionLifetimeMs, maxSessions, allowedOrigins: [...origins],
+          listener: { host, port: listener.address().port }, editable: false,
+          canonAdoption: 'Server startup and fresh client loads; running worlds are not hot-reloaded.' });
+      }
       if (method === 'GET' && path === '/admin/accounts') return reply(200, server.ledger.listAccounts());
       if (method === 'POST' && ['/admin/accounts', '/admin/admins'].includes(path)) {
         if (path === '/admin/admins' && !account.isFounder) throw fail(403, 'Founder required');
