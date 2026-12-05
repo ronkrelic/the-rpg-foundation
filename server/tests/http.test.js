@@ -510,10 +510,10 @@ test('panel CORS: configuration rejects wildcard opaque and non-origin entries',
 /** Execute the actual inline UI script against a minimal DOM/transport double.
  * Loopback tests above prove the real API; these prove UI state and request wiring.
  */
-function panelUI(handler, workshop) {
+function panelUI(handler, workshop, detachAccounts = false) {
   const html = readFileSync(new URL('../../docs/admin/index.html', import.meta.url), 'utf8');
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-  const nodes = {}, requests = [], timers = new Map(); let nextTimer=0;
+  const nodes = {}, requests = [], timers = new Map(); let nextTimer=0, mounted=false;
   const element = () => ({ hidden: false, disabled: false, value: '', textContent: '', children: [], handlers: {},
     addEventListener(type, fn) { this.handlers[type] = fn; },
     replaceChildren(...children) { this.children = children; }, append(child) { this.children.push(child); },
@@ -527,13 +527,14 @@ function panelUI(handler, workshop) {
   runInNewContext(script, { URL, Date, AbortSignal, canonWorkshop: workshop,
     // Model browser timers deterministically: no real expired fixture timestamp fires.
     setTimeout(fn,delay){const id=++nextTimer;timers.set(id,{fn,delay});return id;},
-    clearTimeout(id){timers.delete(id);}, document: { getElementById: id => nodes[id], createElement: element },
+    clearTimeout(id){timers.delete(id);}, document: { getElementById: id => mounted && detachAccounts && ['players', 'admins', 'create-player', 'create-admin'].includes(id) ? null : nodes[id], createElement: element },
     async fetch(url, options) {
       requests.push({ url, options });
       const result = await handler(url, options);
       return { status: result.status ?? 200, ok: (result.status ?? 200) < 400, async json() { if (result.jsonError) throw result.jsonError; return result.data; } };
     }
   });
+  mounted = true;
   return { nodes, requests, timers,
     async fire(id, type = 'submit') {
       await nodes[id].handlers[type]({ preventDefault() {} });
@@ -745,4 +746,18 @@ test('local sign-in errors: rendering and maker desk exceptions are named withou
   await desk.login(); assert.match(desk.nodes.notice.textContent, /maker desk loading/);
   assert.equal(desk.nodes.notice.textContent.includes('test-only-ephemeral-token'), false);
   assert.equal(desk.nodes.panel.hidden, true); assert.equal(desk.timers.size, 0);
+});
+/** The real maker desk temporarily detaches accountContents before sign-in. */
+test('local sign-in integration: detached account controls survive cleanup login logout and retry', async () => {
+  const ui = panelUI(panelReplies(), undefined, true);
+  await ui.login();
+  assert.equal(ui.nodes.panel.hidden, false); assert.equal(ui.nodes.notice.textContent, 'Signed in.');
+  await ui.fire('logout', 'click');
+  assert.equal(ui.nodes.panel.hidden, true); assert.equal(ui.nodes.login.hidden, false);
+  const count = ui.requests.length;
+  ui.nodes.origin.value = 'https://example.test/path';
+  await ui.fire('login');
+  assert.match(ui.nodes.notice.textContent, /^Invalid API origin/);
+  assert.equal(ui.requests.length, count);
+  await ui.login(); assert.equal(ui.nodes.panel.hidden, false);
 });
