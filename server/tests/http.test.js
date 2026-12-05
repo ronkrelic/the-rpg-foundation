@@ -622,3 +622,23 @@ test('panel UI: a revoked session clears credentials on API response and reports
  const ui=panelUI(async(url,options)=>revoked?{status:401,data:{error:'Authentication required'}}:replies(url,options));
  await ui.login();revoked=true;await ui.fire('refresh','click');assert.equal(ui.nodes.panel.hidden,true);assert.equal(ui.timers.size,0);assert.equal(ui.nodes.players.children.length,0);
 });
+
+/** The projection is deliberately closed: no environment, paths, credentials or saves. */
+test('admin configuration: exact startup projection with actual listener and no private records',async t=>{
+ const {f,token}=await panelFixture(t,{maxSessions:23,allowedOrigins:['https://maker.example']});
+ const result=await f.api('/admin/configuration','GET',undefined,token);assert.equal(result.status,200);
+ assert.deepEqual(Object.keys(result.data).sort(),['allowedOrigins','canonAdoption','editable','listener','maxSessions','sessionLifetimeMs']);
+ assert.deepEqual(result.data.listener,{host:'127.0.0.1',port:f.wire.address.port});assert.equal(result.data.maxSessions,23);assert.equal(result.data.sessionLifetimeMs,1000);assert.equal(result.data.editable,false);assert.deepEqual(result.data.allowedOrigins,['https://maker.example']);
+ assert.match(result.data.canonAdoption,/not hot-reloaded/);
+});
+test('admin configuration: anonymous player expired and disallowed-origin reads are refused',async t=>{
+ const {f,token}=await panelFixture(t),player=await f.player();
+ assert.equal((await f.api('/admin/configuration')).status,401);assert.equal((await f.api('/admin/configuration','GET',undefined,player.token)).status,403);
+ const response=await fetch('http://127.0.0.1:'+f.wire.address.port+'/admin/configuration',{headers:{Authorization:'Bearer '+token,Origin:'https://untrusted.example'}});assert.equal(response.status,403);
+ f.advance(1000);assert.equal((await f.api('/admin/configuration','GET',undefined,token)).status,401);
+});
+test('admin configuration: mutation methods cannot alter live origins or session policy',async t=>{
+ const {f,token}=await panelFixture(t);
+ for(const method of ['POST','PUT','DELETE'])assert.equal((await f.api('/admin/configuration',method,{maxSessions:1,allowedOrigins:['*']},token)).status,405);
+ const result=await f.api('/admin/configuration','GET',undefined,token);assert.equal(result.data.maxSessions,4096);assert.deepEqual(result.data.allowedOrigins,[]);
+});
