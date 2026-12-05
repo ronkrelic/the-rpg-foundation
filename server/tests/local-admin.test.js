@@ -159,6 +159,14 @@ test('one door: SIGTERM CLI shutdown persists a fresh real world and exits clean
     child.once('error', reject); child.once('exit', code => { clearTimeout(timer); reject(Error('Early exit ' + code + ': ' + errors)); });
     child.stdout.on('data', data => { output += data; if (output.includes('Local admin API:')) { clearTimeout(timer); resolve(); } });
   });
+  // The actual CLI uses its default console sink; no injected logger in this proof.
+  const response = await fetch('http://127.0.0.1:' + port + '/admin/session', { headers: { Origin: 'https://thefoundationsofgaming.github.io' } });
+  assert.equal(response.status, 401); await response.text();
+  const deadline = Date.now() + 5000;
+  while (!output.includes('[local-api] GET /admin/session -> 401 origin=https://thefoundationsofgaming.github.io')) {
+    assert.ok(Date.now() < deadline, 'default CLI request log missing');
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
   const exited = once(child, 'exit'); child.kill('SIGTERM');
   const [code, signal] = await exited;
   assert.equal(code, 0); assert.equal(signal, null); assert.match(output, /Local admin stopped/);
