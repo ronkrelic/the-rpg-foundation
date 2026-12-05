@@ -71,7 +71,7 @@ test('admin completeness: disconnected shell builds all 28 tab panels with instr
  const doc=nativeDocument(),create=doc.createElement;doc.createElement=tag=>{const node=create(tag);node.tagName=tag.toUpperCase();return node;};
  const ids=new Map(['panel','notice'].map(id=>[id,doc.createElement('div')]));ids.get('panel').append(doc.createElement('section'),doc.createElement('section'));
  doc.getElementById=id=>ids.get(id);doc.querySelector=()=>doc.createElement('div');doc.documentElement=doc.createElement('html');
- const context={document:doc,addEventListener(){},clearInterval(){},...model,CORE_TABS:model.TABS,mountCanonEditor};
+ const context={document:doc,addEventListener(){},clearInterval(){},...model,CORE_TABS:model.TABS,mountCanonEditor:root=>({dispose(){root.replaceChildren();}})};
  runInNewContext(read('docs/admin/ui.js').replace(/^import .*;$/gm,''),context);
  const nodes=descendants(ids.get('panel')),panels=nodes.filter(n=>n.attributes.role==='tabpanel');assert.equal(panels.length,28);
  for(const panel of panels){if(panel.id==='screen-settings')continue;assert.ok(descendants(panel).some(n=>n.textContent.includes('No API connected.')),panel.id);assert.ok(descendants(panel).some(n=>n.tag==='a'&&n.textContent==='Local-run instructions'),panel.id);}
@@ -89,7 +89,7 @@ test('admin completeness: startup-policy tabs really read refresh and dispose th
  const doc=nativeDocument(),create=doc.createElement;doc.createElement=tag=>{const node=create(tag);node.tagName=tag.toUpperCase();return node;};
  const ids=new Map(['panel','notice'].map(id=>[id,doc.createElement('div')]));ids.get('panel').append(doc.createElement('section'),doc.createElement('section'));
  doc.getElementById=id=>ids.get(id);doc.querySelector=()=>doc.createElement('div');doc.documentElement=doc.createElement('html');
- const context={document:doc,addEventListener(){},...model,CORE_TABS:model.TABS,mountCanonEditor};
+ const context={document:doc,addEventListener(){},...model,CORE_TABS:model.TABS,mountCanonEditor:root=>({dispose(){root.replaceChildren();}})};
  runInNewContext(read('docs/admin/ui.js').replace(/^import .*;$/gm,''),context);
  let reads=0;context.canonWorkshop.open(async path=>{
   if(path==='/admin/configuration'){reads++;return {editable:false,maxSessions:17};}
