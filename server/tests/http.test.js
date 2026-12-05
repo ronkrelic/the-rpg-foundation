@@ -513,7 +513,7 @@ test('panel CORS: configuration rejects wildcard opaque and non-origin entries',
 function panelUI(handler) {
   const html = readFileSync(new URL('../../docs/admin/index.html', import.meta.url), 'utf8');
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-  const nodes = {}, requests = [];
+  const nodes = {}, requests = [], timers = new Map(); let nextTimer=0;
   const element = () => ({ hidden: false, disabled: false, value: '', textContent: '', children: [], handlers: {},
     addEventListener(type, fn) { this.handlers[type] = fn; },
     replaceChildren(...children) { this.children = children; }, append(child) { this.children.push(child); },
@@ -524,14 +524,17 @@ function panelUI(handler) {
     nodes[id].elements = { username: element(), password: element() }; nodes[id].button = element();
   }
   nodes.panel.hidden = true; nodes['create-admin'].hidden = true; nodes['founder-note'].hidden = true;
-  runInNewContext(script, { URL, Date, document: { getElementById: id => nodes[id], createElement: element },
+  runInNewContext(script, { URL, Date, AbortSignal,
+    // Model browser timers deterministically: no real expired fixture timestamp fires.
+    setTimeout(fn,delay){const id=++nextTimer;timers.set(id,{fn,delay});return id;},
+    clearTimeout(id){timers.delete(id);}, document: { getElementById: id => nodes[id], createElement: element },
     async fetch(url, options) {
       requests.push({ url, options });
       const result = await handler(url, options);
       return { status: result.status ?? 200, ok: (result.status ?? 200) < 400, async json() { return result.data; } };
     }
   });
-  return { nodes, requests,
+  return { nodes, requests, timers,
     async fire(id, type = 'submit') {
       await nodes[id].handlers[type]({ preventDefault() {} });
       await until(() => !nodes[id].button?.disabled);
@@ -606,4 +609,16 @@ test('panel UI: successful creation is not misreported when account refresh fail
   assert.match(ui.nodes.notice.textContent, /Account created, but list refresh failed/);
   await ui.fire('logout', 'click');
   assert.equal(ui.nodes.panel.hidden, true); assert.match(ui.nodes.notice.textContent, /could not be confirmed/);
+});
+
+/** Session expiry is a UI convenience, never a substitute for server rechecks. */
+test('panel UI: expiry clears local state and returns to sign-in without another request', async()=>{
+ const ui=panelUI(panelReplies());await ui.login();assert.equal(ui.timers.size,1);
+ const before=ui.requests.length;const timer=[...ui.timers.values()][0];assert.ok(timer.delay>=0);timer.fn();
+ assert.equal(ui.nodes.panel.hidden,true);assert.equal(ui.nodes.login.hidden,false);assert.equal(ui.timers.size,0);assert.equal(ui.requests.length,before);assert.match(ui.nodes.notice.textContent,/Session expired or revoked/);
+});
+test('panel UI: a revoked session clears credentials on API response and reports expiry', async()=>{
+ const replies=panelReplies();let revoked=false;
+ const ui=panelUI(async(url,options)=>revoked?{status:401,data:{error:'Authentication required'}}:replies(url,options));
+ await ui.login();revoked=true;await ui.fire('refresh','click');assert.equal(ui.nodes.panel.hidden,true);assert.equal(ui.timers.size,0);assert.equal(ui.nodes.players.children.length,0);
 });
