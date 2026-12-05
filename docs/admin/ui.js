@@ -117,6 +117,19 @@ function renderReview() {
  actions.append(button('Discard all draft previews',()=>{book.clear();renderAll();say('Draft previews discarded. Canon was not changed.');}),approve);screen.append(actions);
  screen.append(el('p','GENESIS IS IMMUTABLE. Living changes are saved only in the Canon tab. Restart the server to adopt them; clients adopt on their next load.','subtle'));
 }
+/** Startup policy is inspectable, never changed behind an active listener. */
+function mountConfiguration(screen,client,title){
+ let dead=false,busy=false;
+ const status=el('p'),values=el('pre');
+ const refresh=button('Refresh startup configuration',async()=>{
+  if(dead||busy)return;busy=true;refresh.disabled=true;status.textContent='Reading active API configuration…';
+  try{const result=await client('/admin/configuration');if(dead)return;values.textContent=JSON.stringify(result,null,2);status.textContent='Active startup policy · read only. Restart with explicit server options to change it. Public canon is adopted at server startup, not hot-reloaded.';}
+  catch(error){if(!dead){values.textContent='';status.textContent='Configuration unavailable: '+error.message+'. No values were invented.';}}
+  finally{busy=false;if(!dead)refresh.disabled=false;}
+ });
+ status.setAttribute('aria-live','polite');screen.replaceChildren(el('h2',title),badge('READ-ONLY STARTUP POLICY'),status,values,refresh);refresh.click();
+ return {dispose(){dead=true;screen.replaceChildren();}};
+}
 /** Defer renderer/runtime loading so a failed canonOrigin cannot break sign-in.
  * Each scene session pulls public canon from the signed-in API, not Pages genesis.
  */
@@ -138,6 +151,7 @@ async function openScene(screen){
 }
 function renderAll() {
  for(const tab of TABS){if(tab.id==='review')continue;const screen=screens.get(tab.id);if(!api&&tab.id!=='settings'){screen.replaceChildren(el('h2',tab.title));connectionHelp(screen);continue;}if(areaEditors.has(tab.id))continue;if(tab.id==='canon'){if(api&&!canonEditor){screen.replaceChildren();canonEditor=mountCanonEditor(screen,api);}continue;}if(tab.id==='scenes'){if(api&&!sceneEditor)openScene(screen);continue;}screen.replaceChildren(el('div',tab.group.toUpperCase(),'eyebrow'),el('h2',tab.title),el('p',tab.kind?'Edit living definitions with explicit revision-safe saves. Optional legacy rehearsals below never save.':tab.description,'lede'));
+  if(['sessions','server'].includes(tab.id)){areaEditors.set(tab.id,mountConfiguration(screen,api,tab.title));continue;}
   if(tab.id==='accounts'){screen.append(badge('LIVE ACCOUNT OPERATIONS'),accountContents);continue;}
   if(tab.id==='desk'){
    screen.append(el('p','Use the Canon tab to edit generic living definitions. Older per-area forms remain preview-only. Genesis SQL and mirrors never change.','boundary'));
