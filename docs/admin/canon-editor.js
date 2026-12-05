@@ -3,7 +3,11 @@
  * Identity inputs lock on open; async responses cannot outlive logout/dispose.
  * @module admin-ui/canon-editor
  */
-export function mountCanonEditor(root,api){
+/** Keep each area's shelf scoped, including a first identity in an empty kind. */
+export function editorKinds(kinds,scope=''){
+ return [...new Set([...(scope?[scope]:[]),...kinds.filter(k=>!scope||k===scope||k.startsWith(scope.replace(/s$/,'')+'-'))])];
+}
+export function mountCanonEditor(root,api,{scope='',title='Canon'}={}){
  let dead=false,busy=false,current=null,records=[],baseline='';
  const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
  const notice=el('p');notice.setAttribute('aria-live','polite');
@@ -14,11 +18,11 @@ export function mountCanonEditor(root,api){
  const option=(select,value,text)=>{const o=el('option',text);o.value=value;select.append(o);};
  const dirty=()=>json.value!==baseline;
  const leave=()=>!dirty()||globalThis.confirm('Discard unsaved JSON changes?');
- root.append(el('h2','Canon'),el('p','Immutable genesis, living definitions. Saves affect fresh client loads and the next server startup, not running worlds. Back up canon/living.sqlite separately from private server/data and canon/scenes.sqlite.'));
+ root.append(el('h2',title),el('p','Immutable genesis, living definitions. Saves affect fresh client loads and the next server startup, not running worlds. Back up canon/living.sqlite separately from private server/data and canon/scenes.sqlite.'));
  field('Browse kind',filter);field('Open row',list);root.append(badge);
  field('Kind (new rows only)',kind);field('ID (stable forever after creation)',id);field('Definition JSON object',json);
  function open(row){if(dead)return;current=row;kind.value=row?.kind??filter.value;id.value=row?.id??'';kind.disabled=id.disabled=!!row;json.value=JSON.stringify(row?.data??{},null,2);baseline=json.value;badge.textContent=row?(row.genesis?'GENESIS · identity protected':'OWNER-CREATED · guarded deletion')+' · revision '+row.revision:'NEW · revision 0';remove.disabled=!row||row.genesis;}
- async function reload(){const result=await api('/admin/canon/definitions');if(dead)return;records=result.rows;const selected=filter.value;filter.replaceChildren();for(const value of result.kinds)option(filter,value,value);if(result.kinds.includes(selected))filter.value=selected;showRows();}
+ async function reload(){const result=await api('/admin/canon/definitions');if(dead)return;records=result.rows;const selected=filter.value;filter.replaceChildren();const choices=editorKinds(result.kinds,scope);for(const value of choices)option(filter,value,value);if(choices.includes(selected))filter.value=selected;showRows();}
  function showRows(){list.replaceChildren();option(list,'','Choose a row');for(const row of records.filter(r=>r.kind===filter.value))option(list,row.id,row.id+' · r'+row.revision+(row.genesis?' · genesis':' · owner'));}
  filter.addEventListener('change',()=>{if(!leave())return;showRows();open(null);});
  list.addEventListener('change',()=>{if(!leave())return;open(records.find(r=>r.kind===filter.value&&r.id===list.value)??null);});
