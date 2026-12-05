@@ -53,14 +53,14 @@ export async function composition({ workshop = false } = {}) {
 }
 
 /** Library seam permits an ephemeral test port, never a configurable host. */
-export async function startLocalAdmin({ env = process.env, args = [], port, terminal } = {}) {
+export async function startLocalAdmin({ env = process.env, args = [], port, terminal, requestLog = line => console.log(line) } = {}) {
   const config = localOptions(env, args);
   const { openServer } = await import('./index.js');
   const { openHttpServer } = await import('./http.js');
   const world = await composition({ workshop: config.disposable });
   const server = openServer(config.filename);
   const wire = await openHttpServer(server, { world, host: config.host, port: port ?? config.port,
-    allowedOrigins: config.allowedOrigins,
+    allowedOrigins: config.allowedOrigins, requestLog,
     ...(config.disposable ? { terminal: { interactive: false } } : terminal ? { terminal } : {}) });
   return { server, wire, config };
 }
